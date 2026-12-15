@@ -63,19 +63,22 @@ h1 svg { display: block; width: 100%; }
   --screen: 100vh; --screen: 100svh; --curtain-rest: .264; --cloth-height: 1.8;
   position: relative;
 }
-.bar-reveal { position: sticky; top: 0; height: var(--screen); margin: 0; overflow: hidden; }
+/* Keep scroll distances stable, but fill the visible area as the toolbar retracts. */
+.story { --view: var(--screen); }
+@supports (height: 100dvh) { .story { --view: 100dvh; } }
+.bar-reveal { position: sticky; top: 0; height: var(--view); margin: 0; overflow: hidden; }
 .globe-gallery { position: absolute; inset: 0; background: #231320; }
 .globe-frame {
   position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 47% 50%;
 }
 .globe-frame:not(:first-child) { opacity: 0; }
 .prologue {
-  position: relative; margin-top: calc(-1 * var(--screen));
-  height: calc(var(--story-length) * var(--screen));
+  position: relative; margin-top: calc(-1 * var(--view));
+  height: calc((var(--story-length) - 1) * var(--screen) + var(--view));
 }
 .story-stage { position: sticky; top: 0; height: var(--screen); }
-.cover { position: absolute; inset: 0; height: var(--screen); min-height: 0; will-change: transform; }
-.globe-story { overflow-x: clip; position: absolute; inset: 0; pointer-events: none; }
+.cover { position: absolute; inset: 0; height: var(--view); min-height: 0; will-change: transform; }
+.globe-story { height: var(--view); overflow-x: clip; position: absolute; inset: 0; pointer-events: none; }
 .globe-story h2 {
   position: absolute; inset: 0 0 auto; height: calc(var(--curtain-rest) * 100%);
   display: grid; place-items: center; margin: 0; opacity: 0;
@@ -172,7 +175,7 @@ h1 svg { display: block; width: 100%; }
   .intro-copy p { padding-block: 24px; line-height: 1.48; font-size: min(3.8svh, 17px); }
 }
 .enter-bar {
-  position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; padding: 0;
+  position: absolute; inset: 0; z-index: 3; width: 100%; height: var(--view); padding: 0;
   border: 0; background: transparent; cursor: pointer; color: #ffdfa0;
   font: 600 clamp(19px, 2vw, 32px)/1.6 "Songti TC", "Noto Serif TC", serif;
   letter-spacing: .12em; text-shadow: 0 2px 8px #310614;
@@ -329,6 +332,7 @@ h1 svg { display: block; width: 100%; }
  .bye .art{aspect-ratio:1672/840}
 }
 #report[hidden]{display:block!important;height:0;visibility:hidden}
+#report[hidden] :is(.stage,.chart,.reveal-stage){height:100svh}
 .chart{height:100dvh;background:#210817;overflow-anchor:none}
 .reveal-stage{position:sticky;top:0;height:100dvh;overflow:hidden}
 .chart iframe{display:block;width:100%;height:100%;border:0}
@@ -4340,6 +4344,7 @@ layout();update()
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const prologue = document.querySelector('.prologue');
 const cover = document.querySelector('.cover');
+const storyStage = cover.parentElement;
 const masthead = document.querySelector('.masthead');
 const intro = document.querySelector('.intro-copy');
 const introParagraph = intro.querySelector('p');
@@ -4404,7 +4409,7 @@ enterBar.addEventListener('click', () => {
     const t = duration ? clamp((now - start) / duration) : 1;
     const ease = (1 - Math.cos(Math.PI * t)) / 2;
     const position = inviteAt + (headingReady + hold / 2 - inviteAt) * ease;
-    scrollBy({top: position * cover.offsetHeight + prologue.getBoundingClientRect().top,
+    scrollBy({top: position * storyStage.offsetHeight + prologue.getBoundingClientRect().top,
       behavior: 'instant'});
     if (t < 1) requestAnimationFrame(liftCurtain);
     else stop();
@@ -4484,12 +4489,19 @@ function travel(t) {
   return t <= .8 ? t / .9 : 1 - (1 - t) ** 2 / .36;
 }
 
-function renderStory() {
+let pastOpening = false;
+function renderStory(fromScroll = false) {
+  const bounds = prologue.getBoundingClientRect();
+  if (fromScroll === true && pastOpening && bounds.bottom < 0) return;
+  pastOpening = entered && bounds.bottom < 0;
   const height = cover.offsetHeight;
-  const progress = -prologue.getBoundingClientRect().top / height;
-  enterBar.hidden = entered || progress < inviteAt - 1 / height;
+  const distance = -bounds.top / storyStage.offsetHeight;
+  const atEnd = !entered && bounds.bottom <= innerHeight + 3;
+  const progress = entered ? distance : atEnd ? inviteAt : Math.min(distance, inviteAt);
   const reduced = reducedMotion.matches;
   const introTravel = (height + introParagraph.offsetHeight) / 2;
+  const hidePrompt = entered || progress < inviteAt - .02;
+  if (enterBar.hidden !== hidePrompt) enterBar.hidden = hidePrompt;
   const phase = (start, distance = rise) => {
     const t = clamp((progress - start) / distance);
     return reduced ? Number(t >= .5) : t;
@@ -4508,6 +4520,7 @@ function renderStory() {
   intro.style.opacity = clamp(introPhase / .12) * (1 - phase(fadeStart, fadeDistance));
   intro.style.transform = `translateY(${reduced ? 0 : introTravel * (1 - introRise)}px)`;
 
+  if (!entered) return;
   const headingOpacity = phase(headingReady - rise * .32, rise * .32);
   globeHeading.style.opacity = headingOpacity;
   const closed = phase(globeStart + (globeFrames.length - 1) * step) === 1;
@@ -4528,12 +4541,13 @@ function queueStoryRender() {
   if (scrollFrame) return;
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = 0;
-    renderStory();
+    renderStory(true);
   });
 }
 
 addEventListener('scroll', queueStoryRender, {passive: true});
 addEventListener('resize', queueStoryRender);
+window.visualViewport?.addEventListener('resize', queueStoryRender);
 reducedMotion.addEventListener('change', queueStoryRender);
 renderStory();
 </script>
@@ -4727,7 +4741,7 @@ function layout(){
    continue;
   }
   const f=p.frame;
-  p.fade=i===0?cover.offsetHeight*.79:h*(reducedMotion.matches?.22:.79);
+  p.fade=i===0?storyStage.offsetHeight*.79:h*(reducedMotion.matches?.22:.79);
   p.start=cursor+p.fade;
   p.intro=p.open&&!reducedMotion.matches?h*.68:0;
   p.extra=Math.max(0,f?f.contentDocument.documentElement.scrollHeight-f.offsetHeight:p.content.offsetHeight-h);
@@ -4750,7 +4764,7 @@ function layout(){
  }
  draw();
 }
-addEventListener('load',()=>{
+function startReport(){
  const observer=new ResizeObserver(layout);
  const gsap=report.querySelector('[id^="05-"] iframe').contentWindow.gsap;
  for(const p of panels){
@@ -4779,14 +4793,15 @@ addEventListener('load',()=>{
 
   observer.observe(w.document.body);
  }
+ observer.observe(stage);
  layout();
  reducedMotion.addEventListener('change',layout);
- addEventListener('resize',()=>requestAnimationFrame(()=>{
-  for(const p of panels)if(p.frame)p.frame.contentWindow.ScrollTrigger?.refresh();
-  layout();
- }));
  addEventListener('scroll',draw,{passive:true});
-});
+}
+addEventListener('load',()=>{
+ if(entered)startReport();
+ else enterBar.addEventListener('click',startReport,{once:true});
+},{once:true});
 })();
 </script>
 </body>
